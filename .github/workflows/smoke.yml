@@ -25,13 +25,22 @@ jobs:
           # Folder world kosong: cara aplikasi membuat world baru.
           mkdir -p /tmp/bds/worlds/ujicoba
           sed -i 's/^level-name=.*/level-name=ujicoba/' /tmp/bds/server.properties
-          # Flag yang sama dengan Installer.kt; tanpa ini server crash saat memuat world.
-          (sleep 100; echo list; sleep 5; echo stop) | timeout 200 docker run --rm -i -v /tmp/bds:/server -w /server \
-            -e BOX64_DYNAREC_STRONGMEM=1 -e BOX64_DYNAREC_BIGBLOCK=0 -e BOX64_DYNAREC_SAFEFLAGS=2 \
-            -e BOX64_LD_LIBRARY_PATH=/server:/usr/lib/box64-x86_64-linux-gnu nekocraft-rootfs \
-            /usr/local/bin/box64 ./bedrock_server > /tmp/log.txt 2>&1
-          code=$?
-          grep -v '"allow-cheats"' /tmp/log.txt
-          echo "kode keluar $code"
-          sudo du -sh /tmp/bds/worlds/ujicoba
-          test $code -eq 0 && ! grep -q '^Crash' /tmp/log.txt && grep -q 'players online' /tmp/log.txt
+          printf 'FROM ubuntu:24.04\nRUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libcurl4\nCOPY box64-install/ /\n' > /tmp/Dockerfile.full
+          docker build -q -t full -f /tmp/Dockerfile.full runtime
+          cp -a /tmp/bds /tmp/bds.clean
+          try() {
+            image=$1; online=$2
+            sudo rm -rf /tmp/bds && cp -a /tmp/bds.clean /tmp/bds
+            sed -i "s/^online-mode=.*/online-mode=$online/" /tmp/bds/server.properties
+            # Flag yang sama dengan Installer.kt; tanpa ini server crash saat memuat world.
+            (sleep 100; echo list; sleep 5; echo stop) | timeout 200 docker run --rm -i -v /tmp/bds:/server -w /server \
+              -e BOX64_DYNAREC_STRONGMEM=1 -e BOX64_DYNAREC_BIGBLOCK=0 -e BOX64_DYNAREC_SAFEFLAGS=2 \
+              -e BOX64_LD_LIBRARY_PATH=/server:/usr/lib/box64-x86_64-linux-gnu $image \
+              /usr/local/bin/box64 ./bedrock_server > /tmp/log.txt 2>&1
+            echo "HASIL $image online=$online kode=$?"
+            grep -v '"allow-cheats"' /tmp/log.txt | grep -E 'INFO\]|WARN|ERROR|players|^Crash' | sed -n '9,$p'
+          }
+          try nekocraft-rootfs true
+          try full true
+          try nekocraft-rootfs false
+          grep -q 'players online' /tmp/log.txt

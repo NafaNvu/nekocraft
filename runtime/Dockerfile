@@ -11,7 +11,7 @@ RUN set -eu; L=/usr/lib/aarch64-linux-gnu; mkdir -p /out; \
     for dep in $(ldd "$f" | grep -o '/[^ )]*' | grep -v ':$'); do keep "$(echo "$dep" | sed 's|^/lib/|/usr/lib/|')"; done; \
   done; \
   keep $L/ld-linux-aarch64.so.1 /etc/ssl/certs/ca-certificates.crt /etc/box64.box64rc /etc/nsswitch.conf; \
-  cp -a --parents /usr/lib/box64-x86_64-linux-gnu /out; \
+  cp -a --parents /usr/lib/box64-x86_64-linux-gnu /etc/ssl/certs /usr/share/ca-certificates /out; \
   mkdir -p /out/etc /out/root /out/tmp /out/proc /out/sys /out/dev; \
   ln -s usr/lib /out/lib; ln -s usr/bin /out/bin; ln -sf aarch64-linux-gnu/ld-linux-aarch64.so.1 /out/usr/lib/ld-linux-aarch64.so.1
 

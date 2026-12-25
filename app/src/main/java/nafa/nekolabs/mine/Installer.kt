@@ -33,7 +33,7 @@ class Installer(private val context: Context) {
         context.assets.open(asset).use { input -> archive.outputStream().use { input.copyTo(it) } }
         target.deleteRecursivelyNoFollow()
         target.mkdirs()
-        val p = ProcessBuilder("/system/bin/tar", "-xzf", archive.path, "-C", target.path)
+        val p = ProcessBuilder("/system/bin/tar", "-xzf", archive.path, "-C", target.path, "-o")
             .redirectErrorStream(true).start()
         val output = p.inputStream.bufferedReader().readText()
         val code = p.waitFor()
@@ -45,6 +45,10 @@ class Installer(private val context: Context) {
     private fun File.deleteRecursivelyNoFollow() {
         if (!java.nio.file.Files.isSymbolicLink(toPath())) listFiles()?.forEach { it.deleteRecursivelyNoFollow() }
         delete()
+    }
+
+    fun resetRuntime() {
+        marker.delete()
     }
 
     fun downloadServer() {
@@ -95,7 +99,7 @@ class Installer(private val context: Context) {
                 check(out.canonicalPath.startsWith(base)) { "Path zip tidak aman: ${entry.name}" }
                 if (entry.isDirectory) out.mkdirs()
                 // Update server tidak menimpa pengaturan pemain.
-                else if (entry.name !in keep || !out.exists()) {
+                else if (entry.name != "bedrock_server_how_to.html" && (entry.name !in keep || !out.exists())) {
                     out.parentFile?.mkdirs()
                     out.outputStream().use { zip.copyTo(it) }
                 }
@@ -135,7 +139,7 @@ class Installer(private val context: Context) {
             args += listOf("-b", "${stat.path}:/proc/stat")
         }
         args += listOf(
-            "/usr/bin/env", "-i", "HOME=/root", "PATH=/usr/local/bin:/usr/bin:/bin", "LANG=C.UTF-8",
+            "/usr/bin/env", "-i", "HOME=/root", "PATH=/usr/local/bin:/usr/bin:/bin", "LANG=C.UTF-8", "BOX64_LOG=0", "BOX64_NOBANNER=1",
             "BOX64_LD_LIBRARY_PATH=/server:/usr/lib/box64-x86_64-linux-gnu",
             "/usr/local/bin/box64", "/server/bedrock_server",
         )

@@ -11,10 +11,12 @@ Server Minecraft Bedrock (vanilla) yang berjalan di HP Android. Paket: `nafa.nek
 3. Tekan **Start**, lalu tambahkan server di Minecraft dengan IP yang tampil, port 19132.
 
 ## Cara kerja
-Android > proot > Ubuntu 24.04 arm64 > Box64 > `bedrock_server` (x86_64).
+Android > proot > glibc mini (dari Ubuntu 24.04) > Box64 > `bedrock_server` (x86_64).
 Runtime dibuat oleh `runtime/build.sh` saat CI.
 
 ## Catatan
 - `app/debug.keystore` hanya kunci debug (password `android`). Jangan dipakai untuk rilis.
 - Android 12+ bisa mematikan proses anak; matikan optimasi baterai untuk aplikasi ini.
+- Tab: Server (konsol), Dunia (buat/impor/ekspor/hapus), Sistem (hardware, manajer), Atur.
+- Alpine sudah dicoba: Box64 gagal dibuild di musl, jadi dipakai rootfs mini glibc.
 - Belum ada: tunnel.

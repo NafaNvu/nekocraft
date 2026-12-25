@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
+import android.graphics.drawable.Icon
 import android.net.wifi.WifiManager
 import android.os.IBinder
 import android.os.PowerManager
@@ -17,10 +18,16 @@ class ServerService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            Server.stop()
+            return START_NOT_STICKY
+        }
         if (Server.state != Server.State.STOPPED) return START_NOT_STICKY
         val install = intent?.action == ACTION_INSTALL
-        startForeground(1, notification(if (install) "Memasang server..." else "Server berjalan"))
+        startForeground(1, notification(if (install) "Memasang server..." else "Server berjalan", !install))
         acquireLocks()
+        Server.stopRequested = false
+        Server.restartRequested = false
         Server.update(if (install) Server.State.INSTALLING else Server.State.RUNNING)
         Thread { work(install) }.start()
         return START_NOT_STICKY
@@ -34,10 +41,7 @@ class ServerService : Service() {
                 installer.downloadServer()
                 Server.log("Selesai. Tekan Start.")
             } else {
-                val process = installer.command().start()
-                Server.process = process
-                process.inputStream.bufferedReader().forEachLine { Server.log(it) }
-                Server.log("Server berhenti (kode ${process.waitFor()}).")
+                run(installer)
             }
         } catch (e: Exception) {
             Server.log("ERROR: ${e.message ?: e.javaClass.simpleName}")
@@ -46,6 +50,29 @@ class ServerService : Service() {
             Server.update(Server.State.STOPPED)
             stopForeground(true)
             stopSelf()
+        }
+    }
+
+    private fun run(installer: Installer) {
+        var crashes = 0
+        while (true) {
+            Server.startedAt = System.currentTimeMillis()
+            val process = installer.command().start()
+            Server.process = process
+            process.inputStream.bufferedReader().forEachLine { Server.log(it) }
+            val code = process.waitFor()
+            Server.log("Server berhenti (kode $code).")
+            val auto = getSharedPreferences("neko", MODE_PRIVATE).getBoolean("autoRestart", false)
+            // Crash beruntun dibatasi 3 kali; jalan lebih dari 5 menit menghitung ulang.
+            if (System.currentTimeMillis() - Server.startedAt > 300_000) crashes = 0
+            val retry = !Server.stopRequested && code != 0 && auto && ++crashes <= 3
+            if (!retry && !Server.restartRequested) return
+            Server.log("Menyalakan ulang...")
+            Server.stopRequested = false
+            Server.restartRequested = false
+            Server.update(Server.State.RUNNING)
+            Thread.sleep(3000)
+            if (Server.stopRequested) return
         }
     }
 
@@ -63,24 +90,31 @@ class ServerService : Service() {
         super.onDestroy()
     }
 
-    private fun notification(text: String): Notification {
+    private fun notification(text: String, stoppable: Boolean): Notification {
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel("server", "Server", NotificationManager.IMPORTANCE_LOW),
         )
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
         )
-        return Notification.Builder(this, "server")
+        val builder = Notification.Builder(this, "server")
             .setSmallIcon(R.drawable.ic_launcher)
             .setContentTitle("Neko Craft")
             .setContentText(text)
             .setContentIntent(open)
             .setOngoing(true)
-            .build()
+        if (stoppable) {
+            val stop = PendingIntent.getService(
+                this, 1, Intent(this, ServerService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE,
+            )
+            builder.addAction(Notification.Action.Builder(null as Icon?, "Stop", stop).build())
+        }
+        return builder.build()
     }
 
     companion object {
         const val ACTION_INSTALL = "install"
         const val ACTION_START = "start"
+        const val ACTION_STOP = "stop"
     }
 }

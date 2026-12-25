@@ -26,6 +26,7 @@ object Props {
         "view-distance" to "5",
         "tick-distance" to "4",
         "max-threads" to "2",
+        "player-idle-timeout" to "10",
         "allow-list" to "false",
         "client-side-chunk-generation-enabled" to "true",
     )

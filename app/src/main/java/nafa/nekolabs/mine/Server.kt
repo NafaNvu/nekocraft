@@ -10,6 +10,9 @@ object Server {
     @Volatile var state = State.STOPPED
         private set
     @Volatile var process: Process? = null
+    @Volatile var stopRequested = false
+    @Volatile var restartRequested = false
+    @Volatile var startedAt = 0L
 
     private const val MAX_LINES = 300
     private val lines = ArrayDeque<String>()
@@ -31,6 +34,20 @@ object Server {
 
     fun text(): String = synchronized(lines) { lines.joinToString("\n") }
 
+    /** Minta server berhenti baik-baik (world tersimpan). */
+    fun stop(restart: Boolean = false) {
+        if (state != State.RUNNING) return
+        stopRequested = true
+        restartRequested = restart
+        update(State.STOPPING)
+        send("stop")
+    }
+
+    fun clearLog() {
+        synchronized(lines) { lines.clear() }
+        notifyUi()
+    }
+
     fun send(command: String) {
         val p = process ?: return
         Thread {
@@ -41,10 +58,14 @@ object Server {
         }.start()
     }
 
-    private val redraw = Runnable { listener?.invoke() }
+    private val pending = java.util.concurrent.atomic.AtomicBoolean()
+    private val redraw = Runnable {
+        pending.set(false)
+        listener?.invoke()
+    }
 
     private fun notifyUi() {
-        main.removeCallbacks(redraw)
-        main.postDelayed(redraw, 100)
+        // Tidak ada kerja UI kalau aplikasi sedang ditutup; batasi 4x/detik kalau terbuka.
+        if (listener != null && pending.compareAndSet(false, true)) main.postDelayed(redraw, 250)
     }
 }

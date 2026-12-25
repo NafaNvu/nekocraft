@@ -1,68 +1,181 @@
 package nafa.nekolabs.mine
 
+import android.annotation.SuppressLint
 import android.app.Activity
-import android.app.ActivityManager
 import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Typeface
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.provider.OpenableColumns
+import android.provider.Settings
 import android.text.InputType
+import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.inputmethod.EditorInfo
 import android.widget.ArrayAdapter
-import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
+import android.widget.Toast
 import java.io.File
 import java.net.Inet4Address
 import java.net.NetworkInterface
 
 class MainActivity : Activity() {
     private lateinit var installer: Installer
+    private lateinit var worlds: Worlds
+    private lateinit var stats: Stats
+
     private lateinit var status: TextView
+    private lateinit var address: TextView
+    private lateinit var install: TextView
+    private lateinit var toggle: TextView
+    private lateinit var restart: TextView
     private lateinit var console: TextView
-    private lateinit var scroll: ScrollView
-    private lateinit var install: Button
-    private lateinit var toggle: Button
-    private lateinit var settings: Button
+    private lateinit var consoleScroll: ScrollView
     private lateinit var input: EditText
+    private lateinit var worldList: LinearLayout
+    private lateinit var liveBox: LinearLayout
+    private lateinit var serverBox: LinearLayout
+    private val quick = mutableListOf<TextView>()
+    private val pages = mutableListOf<View>()
+    private val tabs = mutableListOf<TextView>()
+    private var page = 0
+    private var exporting = ""
+    private var lastState: Server.State? = null
+
+    private val handler = Handler(Looper.getMainLooper())
+    // Hanya berjalan saat aplikasi terlihat.
+    private val monitor = object : Runnable {
+        override fun run() {
+            if (page == SYSTEM) refreshSystem()
+            handler.postDelayed(this, 2000)
+        }
+    }
+
+    private val idle get() = Server.state == Server.State.STOPPED
+    private fun supported() = "arm64-v8a" in Build.SUPPORTED_64_BIT_ABIS
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         installer = Installer(this)
-        val pad = (16 * resources.displayMetrics.density).toInt()
-        val column = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad, pad, pad)
+        worlds = Worlds(installer.server, cacheDir)
+        stats = Stats(this)
+        window.statusBarColor = Palette.background
+        window.navigationBarColor = Palette.card
+
+        val root = column().apply {
+            setBackgroundColor(Palette.background)
             fitsSystemWindows = true
         }
-        status = TextView(this).apply { textSize = 16f }
-        val type = Spinner(this).apply {
-            adapter = ArrayAdapter(
-                context, android.R.layout.simple_spinner_dropdown_item, listOf("Bedrock Vanilla"),
-            )
+        root.addView(label("Neko Craft", 20f, Palette.green, true).apply { setPadding(dp(16), dp(12), dp(16), dp(8)) })
+
+        val content = FrameLayout(this)
+        listOf(serverPage(), worldPage(), systemPage(), settingsPage()).forEach {
+            it.setPadding(dp(12), 0, dp(12), 0)
+            content.addView(it)
+            pages += it
         }
+        root.addView(content, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+
+        val bar = LinearLayout(this).apply { setBackgroundColor(Palette.card) }
+        listOf("Server", "Dunia", "Sistem", "Atur").forEachIndexed { i, name ->
+            val tab = label(name, 13f, Palette.muted, true).apply {
+                gravity = Gravity.CENTER
+                setOnClickListener { show(i) }
+            }
+            tabs += tab
+            bar.addView(tab, LinearLayout.LayoutParams(0, dp(52), 1f))
+        }
+        root.addView(bar)
+        setContentView(root)
+        show(savedInstanceState?.getInt("page") ?: SERVER)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putInt("page", page)
+        super.onSaveInstanceState(outState)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        Server.listener = { render() }
+        lastState = null
+        render()
+        handler.post(monitor)
+    }
+
+    override fun onPause() {
+        Server.listener = null
+        handler.removeCallbacks(monitor)
+        super.onPause()
+    }
+
+    private fun show(index: Int) {
+        page = index
+        pages.forEachIndexed { i, view -> view.visibility = if (i == index) View.VISIBLE else View.GONE }
+        tabs.forEachIndexed { i, tab -> tab.setTextColor(if (i == index) Palette.green else Palette.muted) }
+        when (index) {
+            SERVER -> render()
+            WORLDS -> refreshWorlds()
+            SYSTEM -> refreshSystem()
+        }
+    }
+
+    // ---------- Server ----------
+
+    private fun serverPage(): View {
+        val root = column()
+        val top = root.card()
+        status = label("", 18f, bold = true)
+        address = label("", 13f, Palette.muted).apply { setTextIsSelectable(true) }
+        top.addView(status)
+        top.addView(address)
+        top.addView(Spinner(this).apply {
+            adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, listOf("Bedrock Vanilla"))
+        })
+        toggle = button("Start", Palette.green) { toggleServer() }
+        restart = button("Restart") { Server.stop(restart = true) }
         install = button("Pasang") { confirmInstall() }
-        toggle = button("Start") { toggleServer() }
-        settings = button("Atur") { editSettings() }
-        val row = LinearLayout(this)
-        listOf(install, toggle, settings).forEach {
-            row.addView(it, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        }
-        console = TextView(this).apply {
+        top.row(toggle, restart, install)
+
+        val commands = LinearLayout(this)
+        listOf("Pemain" to "list", "Siang" to "time set day", "Cerah" to "weather clear", "Simpan" to "save hold")
+            .forEach { (name, command) ->
+                val chip = button(name) {
+                    Server.send(command)
+                    // Lepas lagi supaya server tetap menyimpan otomatis.
+                    if (command == "save hold") handler.postDelayed({ Server.send("save resume") }, 3000)
+                }
+                quick += chip
+                commands.addView(chip, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = dp(6) })
+            }
+        root.addView(commands)
+
+        console = label("", 11f, Palette.muted).apply {
             typeface = Typeface.MONOSPACE
-            textSize = 11f
             setTextIsSelectable(true)
         }
-        scroll = ScrollView(this).apply { addView(console) }
+        consoleScroll = ScrollView(this).apply {
+            background = shape(Palette.card)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            addView(console)
+        }
+        root.addView(consoleScroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = dp(8) })
         input = EditText(this).apply {
-            hint = "Perintah server, mis. list"
+            hint = "Perintah server, mis. gamemode creative @a"
+            textSize = 14f
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             imeOptions = EditorInfo.IME_ACTION_SEND
             setOnEditorActionListener { _, _, _ ->
@@ -72,62 +185,48 @@ class MainActivity : Activity() {
                 true
             }
         }
-        column.addView(status)
-        column.addView(type)
-        column.addView(row)
-        column.addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-        column.addView(input)
-        setContentView(column)
+        root.addView(input)
+        return root
     }
-
-    override fun onResume() {
-        super.onResume()
-        Server.listener = { render() }
-        render()
-    }
-
-    override fun onPause() {
-        Server.listener = null
-        super.onPause()
-    }
-
-    private fun button(label: String, action: () -> Unit) = Button(this).apply {
-        text = label
-        setOnClickListener { action() }
-    }
-
-    private fun supported() = "arm64-v8a" in Build.SUPPORTED_64_BIT_ABIS
 
     private fun render() {
         val state = Server.state
-        val memory = ActivityManager.MemoryInfo()
-        getSystemService(ActivityManager::class.java).getMemoryInfo(memory)
-        val info = when {
-            !supported() -> "HP ini tidak mendukung: perlu Android 64-bit (arm64)."
-            state == Server.State.RUNNING -> "Berjalan. Gabung dari Wi-Fi yang sama:\n${address()}  port 19132"
-            state == Server.State.STOPPING -> "Menghentikan..."
-            state == Server.State.INSTALLING -> "Memasang..."
-            installer.installed -> "Siap dijalankan."
-            else -> "Server belum dipasang."
+        val (title, color) = when {
+            !supported() -> "Perlu Android 64-bit (arm64)" to Palette.red
+            state == Server.State.RUNNING -> "● Berjalan" to Palette.green
+            state == Server.State.STOPPING -> "● Menghentikan..." to Palette.amber
+            state == Server.State.INSTALLING -> "● Memasang..." to Palette.amber
+            installer.installed -> "○ Siap dijalankan" to Palette.text
+            else -> "○ Server belum dipasang" to Palette.muted
         }
-        status.text = "$info\nRAM: %.1f GB, tersedia %.1f GB".format(memory.totalMem / 1e9, memory.availMem / 1e9)
-        val idle = state == Server.State.STOPPED
-        install.isEnabled = idle && supported()
+        status.text = title
+        status.setTextColor(color)
         install.text = if (installer.installed) "Update" else "Pasang"
-        toggle.isEnabled = supported() &&
-            (state == Server.State.RUNNING || state == Server.State.STOPPING || idle && installer.installed)
+        install.enable(idle && supported())
+        restart.enable(state == Server.State.RUNNING)
+        toggle.enable(supported() && (state == Server.State.RUNNING || state == Server.State.STOPPING || idle && installer.installed))
         toggle.text = when (state) {
             Server.State.RUNNING -> "Stop"
             Server.State.STOPPING -> "Paksa"
             else -> "Start"
         }
-        settings.isEnabled = idle && installer.installed
+        quick.forEach { it.enable(state == Server.State.RUNNING) }
         input.isEnabled = state == Server.State.RUNNING
-        console.text = Server.text()
-        scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) }
+
+        if (state != lastState) {
+            lastState = state
+            address.text = if (state == Server.State.RUNNING) {
+                "Gabung dari Wi-Fi yang sama: ${ip()}, port ${properties()["server-port"] ?: "19132"}"
+            } else if (installer.installed) "World aktif: ${worlds.active}" else "Tekan Pasang untuk mengunduh server."
+            if (page == WORLDS) refreshWorlds()
+        }
+        if (page == SERVER) {
+            console.text = Server.text()
+            consoleScroll.post { consoleScroll.fullScroll(ScrollView.FOCUS_DOWN) }
+        }
     }
 
-    private fun address(): String = runCatching {
+    private fun ip(): String = runCatching {
         NetworkInterface.getNetworkInterfaces().toList()
             .filter { it.isUp && !it.isLoopback && (it.name.startsWith("wlan") || it.name.startsWith("ap")) }
             .flatMap { it.inetAddresses.toList() }
@@ -136,26 +235,26 @@ class MainActivity : Activity() {
     }.getOrDefault("").ifEmpty { "(Wi-Fi/hotspot tidak aktif)" }
 
     private fun confirmInstall() {
-        AlertDialog.Builder(this)
-            .setTitle("EULA Minecraft")
-            .setMessage(
-                "Server resmi diunduh langsung dari Mojang (ratusan MB setelah diekstrak). " +
-                    "Dengan lanjut, kamu menyetujui EULA (minecraft.net/eula) dan " +
-                    "Kebijakan Privasi Microsoft.",
-            )
-            .setNegativeButton("Batal", null)
-            .setPositiveButton("Setuju") { _, _ -> start(ServerService.ACTION_INSTALL) }
-            .show()
+        confirm(
+            "EULA Minecraft",
+            "Server resmi diunduh langsung dari Mojang (ratusan MB setelah diekstrak). Dengan lanjut, " +
+                "kamu menyetujui EULA (minecraft.net/eula) dan Kebijakan Privasi Microsoft.",
+            "Setuju",
+        ) { start(ServerService.ACTION_INSTALL) }
     }
 
     private fun toggleServer() {
         when (Server.state) {
-            Server.State.RUNNING -> {
-                Server.update(Server.State.STOPPING)
-                Server.send("stop")
-            }
+            Server.State.RUNNING -> Server.stop()
             Server.State.STOPPING -> Server.process?.destroy()
-            else -> start(ServerService.ACTION_START)
+            else -> {
+                val free = stats.memory().availMem / 1_000_000
+                if (free >= 800) start(ServerService.ACTION_START) else confirm(
+                    "RAM tersisa $free MB",
+                    "Server bisa gagal jalan atau dimatikan Android. Tutup aplikasi lain dulu.",
+                    "Tetap jalankan",
+                ) { start(ServerService.ACTION_START) }
+            }
         }
     }
 
@@ -163,61 +262,315 @@ class MainActivity : Activity() {
         startForegroundService(Intent(this, ServerService::class.java).setAction(action))
     }
 
-    private fun editSettings() {
-        val file = File(installer.server, "server.properties")
-        val current = Props.read(file)
-        val form = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(48, 16, 48, 0)
+    // ---------- Dunia ----------
+
+    private fun worldPage(): View {
+        val root = column()
+        root.row(
+            button("+ World baru", Palette.green) { newWorld() },
+            button("Impor .mcworld") {
+                if (ready()) startActivityForResult(
+                    Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),
+                    IMPORT,
+                )
+            },
+        )
+        worldList = column().apply { setPadding(0, dp(10), 0, 0) }
+        root.addView(ScrollView(this).apply { addView(worldList) })
+        return root
+    }
+
+    /** World hanya boleh diubah saat server mati. */
+    private fun ready(): Boolean {
+        val message = when {
+            !installer.installed -> "Pasang server dulu"
+            !idle -> "Stop server dulu"
+            else -> return true
         }
-        fun label(text: String) = form.addView(TextView(this).apply { this.text = text })
-        fun field(title: String, key: String, number: Boolean = false): EditText {
-            label(title)
-            return EditText(this).apply {
-                setSingleLine()
-                if (number) inputType = InputType.TYPE_CLASS_NUMBER
-                setText(current[key].orEmpty())
-                form.addView(this)
+        toast(message)
+        return false
+    }
+
+    private fun refreshWorlds() {
+        worldList.removeAllViews()
+        if (!installer.installed) {
+            worldList.card().addView(label("Pasang server dulu untuk mengelola world."))
+            return
+        }
+        val active = worlds.active
+        worlds.list().forEach { name ->
+            val box = worldList.card()
+            box.addView(label(name, 16f, bold = true))
+            val info = label(if (name == active) "Aktif" else "Tersimpan", 12f,
+                if (name == active) Palette.green else Palette.muted)
+            box.addView(info)
+            background({ worlds.size(name) }) { info.text = "${info.text} · %.1f MB".format(it / 1e6) }
+            val use = button("Pakai") {
+                if (ready()) {
+                    worlds.select(name)
+                    lastState = null
+                    refreshWorlds()
+                }
+            }.apply { enable(name != active && idle) }
+            val edit = button("Atur") { if (ready()) worldSettings(name) }.apply { enable(idle) }
+            val export = button("Ekspor") {
+                if (ready()) {
+                    exporting = name
+                    startActivityForResult(
+                        Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                            .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE, "$name.mcworld"),
+                        EXPORT,
+                    )
+                }
+            }.apply { enable(idle) }
+            val delete = button("Hapus") {
+                if (ready()) confirm("Hapus $name?", "World ini hilang permanen. Ekspor dulu kalau masih perlu.", "Hapus") {
+                    background({ worlds.delete(name) }) { refreshWorlds() }
+                }
+            }.apply {
+                setTextColor(Palette.red)
+                enable(idle)
+            }
+            box.row(use, edit, export, delete)
+        }
+    }
+
+    private fun worldForm(form: LinearLayout, current: Map<String, String>): () -> Map<String, String> {
+        val mode = form.choice("Mode", listOf("survival", "creative", "adventure"), current["gamemode"])
+        val difficulty = form.choice("Kesulitan", listOf("peaceful", "easy", "normal", "hard"), current["difficulty"] ?: "easy")
+        val cheats = form.check("Izinkan cheat", current["allow-cheats"] == "true")
+        return {
+            mapOf(
+                "gamemode" to mode.selectedItem.toString(),
+                "difficulty" to difficulty.selectedItem.toString(),
+                "allow-cheats" to cheats.isChecked.toString(),
+            )
+        }
+    }
+
+    private fun newWorld() {
+        if (!ready()) return
+        val form = column()
+        val name = form.field("Nama world", "World Baru")
+        val seed = form.field("Seed (boleh kosong)", "")
+        val values = worldForm(form, emptyMap())
+        dialog("World baru", form, "Buat") {
+            val created = worlds.create(name.clean(), values() + ("level-seed" to seed.clean()))
+            toast("$created dibuat saat server dijalankan")
+            lastState = null
+            refreshWorlds()
+        }
+    }
+
+    private fun worldSettings(name: String) {
+        val form = column()
+        val values = worldForm(form, worlds.settings(name))
+        dialog(name, form, "Simpan") { worlds.saveSettings(name, values()) }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        val uri = data?.data ?: return
+        if (resultCode != RESULT_OK || !ready()) return
+        toast("Memproses...")
+        if (requestCode == IMPORT) {
+            background({
+                contentResolver.openInputStream(uri)!!.use { worlds.import(it, fileName(uri)) }
+            }) {
+                toast("World $it ditambahkan")
+                refreshWorlds()
+            }
+        } else if (requestCode == EXPORT) {
+            val name = exporting.ifEmpty { return }
+            background({ contentResolver.openOutputStream(uri)!!.use { worlds.export(name, it) } }) {
+                toast("$name diekspor")
             }
         }
-        fun choice(title: String, key: String, options: List<String>): Spinner {
-            label(title)
-            return Spinner(this).apply {
-                adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, options)
-                setSelection(options.indexOf(current[key]).coerceAtLeast(0))
-                form.addView(this)
-            }
+    }
+
+    private fun fileName(uri: Uri): String = contentResolver
+        .query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+        ?.use { if (it.moveToFirst()) it.getString(0) else null }
+        ?.substringBeforeLast('.') ?: "world"
+
+    // ---------- Sistem ----------
+
+    @SuppressLint("BatteryLife")
+    private fun systemPage(): View {
+        val root = column()
+        serverBox = root.card("PROSES SERVER").let { card -> column().also { card.addView(it) } }
+        liveBox = root.card("HARDWARE SAAT INI").let { card -> column().also { card.addView(it) } }
+        root.card("PERANGKAT").pairs(stats.device())
+
+        val manager = root.card("MANAJER SISTEM")
+        val prefs = getSharedPreferences("neko", MODE_PRIVATE)
+        val auto = manager.check("Nyalakan ulang otomatis kalau server crash", prefs.getBoolean("autoRestart", false))
+        auto.setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("autoRestart", on).apply() }
+        manager.row(
+            button("Izinkan jalan di latar") {
+                if (getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)) {
+                    toast("Sudah diizinkan")
+                } else startActivity(
+                    Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")),
+                )
+            },
+            button("Paksa stop") {
+                if (Server.state == Server.State.RUNNING || Server.state == Server.State.STOPPING) {
+                    confirm("Paksa stop?", "Perubahan world yang belum tersimpan bisa hilang.", "Paksa") {
+                        Server.stopRequested = true
+                        Server.restartRequested = false
+                        Server.process?.destroy()
+                    }
+                } else toast("Server tidak berjalan")
+            },
+        )
+        manager.row(
+            button("Bersihkan log & cache") {
+                Server.clearLog()
+                if (idle) background({ cacheDir.listFiles()?.forEach { it.deleteRecursively() } }) { toast("Dibersihkan") }
+            },
+            button("Reset runtime") {
+                if (idle) {
+                    installer.resetRuntime()
+                    toast("Runtime disiapkan ulang saat Start. World tidak terhapus.")
+                } else toast("Stop server dulu")
+            },
+        )
+        return ScrollView(this).apply { addView(root) }
+    }
+
+    private fun refreshSystem() {
+        serverBox.removeAllViews()
+        serverBox.pairs(stats.server())
+        liveBox.removeAllViews()
+        liveBox.pairs(stats.live())
+    }
+
+    // ---------- Atur ----------
+
+    private fun properties() = Props.read(File(installer.server, "server.properties"))
+
+    private fun settingsPage(): View {
+        val root = column()
+        val card = root.card("PENGATURAN SERVER")
+        card.addView(label("Berlaku saat server dinyalakan berikutnya.", 13f, Palette.muted))
+        card.row(button("Pengaturan umum", Palette.green) { if (ready()) commonSettings() })
+        card.row(button("Semua pengaturan (server.properties)") { if (ready()) allSettings() })
+        val info = root.card("TENTANG")
+        info.addView(label("Menutup aplikasi tidak mematikan server. Hentikan lewat tombol Stop atau notifikasi.", 13f))
+        return ScrollView(this).apply { addView(root) }
+    }
+
+    private fun commonSettings() {
+        val current = properties()
+        val form = column()
+        val name = form.field("Nama server", current["server-name"].orEmpty())
+        val players = form.field("Maks. pemain", current["max-players"].orEmpty(), number = true)
+        val distance = form.field("Jarak pandang (min. 5, kecil = ringan)", current["view-distance"].orEmpty(), number = true)
+        val threads = form.field("Thread maksimum", current["max-threads"].orEmpty(), number = true)
+        val port = form.field("Port", current["server-port"] ?: "19132", number = true)
+        val allow = form.check("Hanya pemain di allow list", current["allow-list"] == "true")
+        val online = form.check("Wajib akun Xbox (online-mode)", current["online-mode"] != "false")
+        dialog("Pengaturan umum", form, "Simpan") {
+            Props.write(
+                File(installer.server, "server.properties"),
+                mapOf(
+                    "server-name" to name.clean().replace(";", "").ifEmpty { "Neko Craft" },
+                    "max-players" to (players.clean().toIntOrNull() ?: 4).coerceIn(1, 30).toString(),
+                    "view-distance" to (distance.clean().toIntOrNull() ?: 5).coerceIn(5, 32).toString(),
+                    "max-threads" to (threads.clean().toIntOrNull() ?: 2).coerceIn(0, 16).toString(),
+                    "server-port" to (port.clean().toIntOrNull() ?: 19132).coerceIn(1024, 65535).toString(),
+                    "allow-list" to allow.isChecked.toString(),
+                    "online-mode" to online.isChecked.toString(),
+                ),
+            )
         }
-        val name = field("Nama server", "server-name")
-        val world = field("Nama world", "level-name")
-        val mode = choice("Mode", "gamemode", listOf("survival", "creative", "adventure"))
-        val difficulty = choice("Kesulitan", "difficulty", listOf("peaceful", "easy", "normal", "hard"))
-        val players = field("Maks. pemain", "max-players", number = true)
-        val distance = field("Jarak pandang (min. 5)", "view-distance", number = true)
-        val allow = CheckBox(this).apply {
-            text = "Hanya pemain di allow list"
-            isChecked = current["allow-list"] == "true"
-            form.addView(this)
-        }
+    }
+
+    private fun allSettings() {
+        // level-name diatur lewat tab Dunia; transport wajib nethernet.
+        val entries = properties().filterKeys { it != "level-name" && it != "transport" }.toList()
         AlertDialog.Builder(this)
-            .setTitle("Pengaturan")
+            .setTitle("Semua pengaturan")
+            .setItems(entries.map { "${it.first} = ${it.second}" }.toTypedArray()) { _, i ->
+                val (key, value) = entries[i]
+                val form = column()
+                val edit = form.field(key, value)
+                dialog("Ubah", form, "Simpan") {
+                    Props.write(File(installer.server, "server.properties"), mapOf(key to edit.clean()))
+                    allSettings()
+                }
+            }
+            .setNegativeButton("Tutup", null)
+            .show()
+    }
+
+    // ---------- Pembantu ----------
+
+    private fun EditText.clean() = text.toString().replace("\n", " ").trim()
+
+    private fun LinearLayout.field(title: String, value: String, number: Boolean = false): EditText {
+        addView(label(title, 12f, Palette.muted))
+        return EditText(context).also {
+            it.setSingleLine()
+            if (number) it.inputType = InputType.TYPE_CLASS_NUMBER
+            it.setText(value)
+            addView(it)
+        }
+    }
+
+    private fun LinearLayout.choice(title: String, options: List<String>, value: String?): Spinner {
+        addView(label(title, 12f, Palette.muted))
+        return Spinner(context).also {
+            it.adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, options)
+            it.setSelection(options.indexOf(value).coerceAtLeast(0))
+            addView(it)
+        }
+    }
+
+    private fun LinearLayout.check(title: String, value: Boolean) = CheckBox(context).also {
+        it.text = title
+        it.setTextColor(Palette.text)
+        it.isChecked = value
+        addView(it)
+    }
+
+    private fun dialog(title: String, form: LinearLayout, action: String, run: () -> Unit) {
+        form.setPadding(dp(20), dp(8), dp(20), 0)
+        AlertDialog.Builder(this)
+            .setTitle(title)
             .setView(ScrollView(this).apply { addView(form) })
             .setNegativeButton("Batal", null)
-            .setPositiveButton("Simpan") { _, _ ->
-                fun EditText.clean() = text.toString().replace("\n", " ").trim()
-                Props.write(
-                    file,
-                    mapOf(
-                        "server-name" to name.clean().replace(";", "").ifEmpty { "Neko Craft" },
-                        "level-name" to world.clean().replace(Regex("[/\\\\.:]"), "").ifEmpty { "world" },
-                        "gamemode" to mode.selectedItem.toString(),
-                        "difficulty" to difficulty.selectedItem.toString(),
-                        "max-players" to (players.clean().toIntOrNull() ?: 4).coerceIn(1, 30).toString(),
-                        "view-distance" to (distance.clean().toIntOrNull() ?: 5).coerceIn(5, 32).toString(),
-                        "allow-list" to allow.isChecked.toString(),
-                    ),
-                )
+            .setPositiveButton(action) { _, _ ->
+                runCatching(run).onFailure { toast(it.message ?: "Gagal") }
             }
             .show()
+    }
+
+    private fun confirm(title: String, message: String, action: String, run: () -> Unit) {
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setMessage(message)
+            .setNegativeButton("Batal", null)
+            .setPositiveButton(action) { _, _ -> run() }
+            .show()
+    }
+
+    private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+
+    private fun <T> background(work: () -> T, done: (T) -> Unit) {
+        Thread {
+            val result = runCatching(work)
+            runOnUiThread {
+                if (!isDestroyed) result.fold(done) { toast(it.message ?: "Gagal") }
+            }
+        }.start()
+    }
+
+    private companion object {
+        const val SERVER = 0
+        const val WORLDS = 1
+        const val SYSTEM = 2
+        const val IMPORT = 10
+        const val EXPORT = 11
     }
 }

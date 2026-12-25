@@ -26,6 +26,7 @@ jobs:
           printf 'FROM ubuntu:24.04\nRUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libcurl4\nCOPY box64-install/ /\n' > /tmp/Dockerfile.full
           docker build -q -t full -f /tmp/Dockerfile.full runtime
           cp -a /tmp/bds /tmp/bds.clean
+          set +e
           try() {
             image=$1; shift
             sudo rm -rf /tmp/bds && cp -a /tmp/bds.clean /tmp/bds

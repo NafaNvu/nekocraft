@@ -140,6 +140,8 @@ class Installer(private val context: Context) {
         }
         args += listOf(
             "/usr/bin/env", "-i", "HOME=/root", "PATH=/usr/local/bin:/usr/bin:/bin", "LANG=C.UTF-8", "BOX64_LOG=0", "BOX64_NOBANNER=1",
+            // Tanpa tiga flag ini BDS crash di Box64 (diuji di .github/workflows/smoke.yml).
+            "BOX64_DYNAREC_STRONGMEM=1", "BOX64_DYNAREC_BIGBLOCK=0", "BOX64_DYNAREC_SAFEFLAGS=2",
             "BOX64_LD_LIBRARY_PATH=/server:/usr/lib/box64-x86_64-linux-gnu",
             "/usr/local/bin/box64", "/server/bedrock_server",
         )

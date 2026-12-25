@@ -59,6 +59,13 @@ class ServerService : Service() {
         var crashes = 0
         while (true) {
             Server.startedAt = System.currentTimeMillis()
+            if (LowRam.enabled(this)) {
+                // Mengurangi beban CPU dan data chunk; pengaturan lain milik pemain tidak disentuh.
+                val light = mutableMapOf("view-distance" to "5")
+                if (software == Software.BEDROCK) light += mapOf("tick-distance" to "4", "max-threads" to "1")
+                if (software.javaEdition) light += "simulation-distance" to "3"
+                Props.write(java.io.File(software.dir(this), "server.properties"), light)
+            }
             val process = installer.command(software).start()
             Server.process = process
             process.inputStream.bufferedReader().forEachLine { Server.log(it) }
@@ -100,7 +107,7 @@ class ServerService : Service() {
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
         )
         val builder = Notification.Builder(this, "server")
-            .setSmallIcon(R.drawable.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat)
             .setContentTitle("Neko Craft")
             .setContentText(text)
             .setContentIntent(open)

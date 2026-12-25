@@ -50,7 +50,4 @@ jobs:
             grep -E 'players online' /tmp/log.txt || grep -E 'ERROR|^Crash' /tmp/log.txt | head -3
           }
           try dasar
-          try arena-hemat -e MALLOC_ARENA_MAX=2
-          try arena-hemat-pack -e MALLOC_ARENA_MAX=2
-          try arena-hemat-callret -e MALLOC_ARENA_MAX=2 -e BOX64_DYNAREC_CALLRET=0 -e BOX64_DYNAREC_FORWARD=0
-          try arena-hemat-batas900 -e MALLOC_ARENA_MAX=2 --memory=900m --memory-swap=1600m
+          grep -q "players online" /tmp/log.txt

@@ -63,7 +63,7 @@ class FilePage(private val activity: Activity) {
             val size = if (file.isDirectory) "folder" else "%.1f KB".format(file.length() / 1e3)
             val item = activity.label("${if (file.isDirectory) "📁" else "📄"}  ${file.name}\n$size").apply {
                 gravity = Gravity.CENTER_VERTICAL
-                background = activity.shape(Palette.card, 10)
+                background = activity.shape(Palette.card)
                 setPadding(activity.dp(12), activity.dp(8), activity.dp(12), activity.dp(8))
                 setOnClickListener { if (file.isDirectory) open(file) else actions(file) }
                 setOnLongClickListener {

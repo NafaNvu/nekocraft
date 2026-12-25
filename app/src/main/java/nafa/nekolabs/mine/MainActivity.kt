@@ -15,6 +15,7 @@ import android.provider.OpenableColumns
 import android.provider.Settings
 import android.text.InputType
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -46,6 +47,7 @@ class MainActivity : Activity() {
     private lateinit var stats: Stats
 
     private lateinit var status: TextView
+    private lateinit var scene: Scene
     private lateinit var type: Spinner
     private lateinit var address: TextView
     private lateinit var install: TextView
@@ -74,6 +76,9 @@ class MainActivity : Activity() {
     }
 
     private val idle get() = Server.state == Server.State.STOPPED
+    private fun effectsOn() =
+        getSharedPreferences("neko", MODE_PRIVATE).getBoolean("effects", !LowRam.enabled(this))
+
     private fun supported() = "arm64-v8a" in Build.SUPPORTED_64_BIT_ABIS
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -82,14 +87,15 @@ class MainActivity : Activity() {
         software = Software.selected(this)
         files = FilePage(this)
         stats = Stats(this)
-        window.statusBarColor = Palette.background
+        window.statusBarColor = android.graphics.Color.BLACK
         window.navigationBarColor = Palette.card
 
         val root = column().apply {
-            setBackgroundColor(Palette.background)
+            background = Blocks.background(context)
             fitsSystemWindows = true
         }
-        root.addView(label("Neko Craft", 20f, Palette.green, true).apply { setPadding(dp(16), dp(12), dp(16), dp(8)) })
+        scene = Scene(this).apply { effects = effectsOn() }
+        root.addView(scene, LinearLayout.LayoutParams(MATCH_PARENT, dp(112)).apply { bottomMargin = dp(8) })
 
         val content = FrameLayout(this)
         listOf(serverPage(), worldPage(), systemPage(), settingsPage(), files.view).forEach {
@@ -102,8 +108,12 @@ class MainActivity : Activity() {
         val bar = LinearLayout(this).apply { setBackgroundColor(Palette.card) }
         listOf("Server", "Dunia", "Sistem", "Atur", "File").forEachIndexed { i, name ->
             val tab = label(name, 13f, Palette.muted, true).apply {
+                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
                 gravity = Gravity.CENTER
-                setOnClickListener { show(i) }
+                setOnClickListener {
+                    performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    show(i)
+                }
             }
             tabs += tab
             bar.addView(tab, LinearLayout.LayoutParams(0, dp(52), 1f))
@@ -135,7 +145,10 @@ class MainActivity : Activity() {
     private fun show(index: Int) {
         page = index
         pages.forEachIndexed { i, view -> view.visibility = if (i == index) View.VISIBLE else View.GONE }
-        tabs.forEachIndexed { i, tab -> tab.setTextColor(if (i == index) Palette.green else Palette.muted) }
+        tabs.forEachIndexed { i, tab ->
+            tab.setTextColor(if (i == index) Palette.text else Palette.muted)
+            tab.background = shape(if (i == index) Palette.green else Palette.card)
+        }
         when (index) {
             SERVER -> render()
             WORLDS -> refreshWorlds()
@@ -187,7 +200,7 @@ class MainActivity : Activity() {
             }
         root.addView(commands)
 
-        console = label("", 11f, Palette.muted).apply {
+        console = label("", 11f, Palette.text).apply {
             typeface = Typeface.MONOSPACE
             setTextIsSelectable(true)
         }
@@ -225,6 +238,7 @@ class MainActivity : Activity() {
         }
         status.text = title
         status.setTextColor(color)
+        scene.running = state == Server.State.RUNNING
         install.text = if (installed) "Versi" else "Pasang"
         type.isEnabled = idle
         install.enable(idle && supported())
@@ -302,9 +316,13 @@ class MainActivity : Activity() {
             Server.State.STOPPING -> Server.process?.destroy()
             else -> {
                 val free = stats.memory().availMem / 1_000_000
-                if (free >= 800) start(ServerService.ACTION_START) else confirm(
-                    "RAM tersisa $free MB",
-                    "Server bisa gagal jalan atau dimatikan Android. Tutup aplikasi lain dulu.",
+                val need = LowRam.needMb(software)
+                val small = software == Software.BEDROCK && LowRam.totalMb(this) < 2500
+                if (free >= need && !small) start(ServerService.ACTION_START) else confirm(
+                    "RAM bebas $free MB",
+                    "${software.title} disarankan punya sekitar $need MB bebas. " +
+                        (if (small) "Di HP ini kemungkinan besar dimatikan Android; pakai PocketMine-MP. " else "") +
+                        "Tutup aplikasi lain dulu.",
                     "Tetap jalankan",
                 ) { start(ServerService.ACTION_START) }
             }
@@ -458,6 +476,13 @@ class MainActivity : Activity() {
 
         val manager = root.card("MANAJER SISTEM")
         val prefs = getSharedPreferences("neko", MODE_PRIVATE)
+        val low = manager.check("Mode RAM kecil (HP 1-2 GB)", LowRam.enabled(this))
+        low.setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("lowRam", on).apply() }
+        val fx = manager.check("Efek animasi", effectsOn())
+        fx.setOnCheckedChangeListener { _, on ->
+            prefs.edit().putBoolean("effects", on).apply()
+            scene.effects = on
+        }
         val auto = manager.check("Nyalakan ulang otomatis kalau server crash", prefs.getBoolean("autoRestart", false))
         auto.setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("autoRestart", on).apply() }
         manager.row(
@@ -497,6 +522,11 @@ class MainActivity : Activity() {
         serverBox.removeAllViews()
         serverBox.pairs(stats.server())
         liveBox.removeAllViews()
+        val memory = stats.memory()
+        liveBox.addView(
+            BlockBar(this, 1f - memory.availMem.toFloat() / memory.totalMem),
+            LinearLayout.LayoutParams(MATCH_PARENT, dp(14)).apply { topMargin = dp(8) },
+        )
         liveBox.pairs(stats.live())
     }
 

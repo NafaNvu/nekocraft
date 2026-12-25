@@ -164,7 +164,11 @@ enum class Software(val id: String, val title: String, val javaEdition: Boolean 
             POCKETMINE -> {
                 val php = runtimes.phpBinary() ?: error("PHP belum ada, pasang ulang PocketMine")
                 val run = listOf(php, "/server/PocketMine-MP.phar", "--no-wizard", "--enable-ansi=false")
-                if (runtimes.phpNeedsBox64()) listOf(box) + run else run
+                // PocketMine menerima setelan pocketmine.yml lewat argumen.
+                val light = if (LowRam.enabled(context)) {
+                    listOf("--settings.async-workers=1", "--chunk-ticking.tick-radius=2")
+                } else emptyList()
+                (if (runtimes.phpNeedsBox64()) listOf(box) + run else run) + light
             }
             else -> {
                 val major = File(dir(context), JAVA_FILE).takeIf { it.exists() }?.readText()?.toIntOrNull() ?: 21
@@ -173,7 +177,7 @@ enum class Software(val id: String, val title: String, val javaEdition: Boolean 
                     context.getSystemService(ActivityManager::class.java).getMemoryInfo(it)
                 }
                 // Seperempat RAM HP, antara 384 MB dan 2 GB.
-                val heap = (memory.totalMem / 4 / 1_048_576).coerceIn(384, 2048)
+                val heap = if (LowRam.enabled(context)) 256 else (memory.totalMem / 4 / 1_048_576).coerceIn(384, 2048)
                 val args = mutableListOf(java, "-Xms128M", "-Xmx${heap}M", "-XX:+UseSerialGC")
                 if (this == NUKKIT) args += listOf("--add-opens", "java.base/java.lang=ALL-UNNAMED")
                 args += listOf("-jar", "/server/server.jar")

@@ -3,7 +3,8 @@
 Server Minecraft Bedrock (vanilla) yang berjalan di HP Android. Paket: `nafa.nekolabs.mine`.
 
 ## Syarat
-- Android 8.0+ 64-bit (arm64). RAM minimal 2 GB (target, belum diuji; sebaiknya tutup aplikasi lain).
+- Android 8.0+ 64-bit (arm64). Bedrock Vanilla memakai sekitar 1,7 GB RAM (diukur di Linux ARM64), jadi perlu HP 3-4 GB.
+- HP 1-2 GB: pakai PocketMine-MP (pemakaian RAM belum diukur).
 
 ## Cara pakai
 1. Unduh APK dari tab **Actions** > run terbaru > artifact `NekoCraft-apk`.

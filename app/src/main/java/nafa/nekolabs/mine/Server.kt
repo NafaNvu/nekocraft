@@ -14,7 +14,7 @@ object Server {
     @Volatile var restartRequested = false
     @Volatile var startedAt = 0L
 
-    private const val MAX_LINES = 300
+    private const val MAX_LINES = 200
     private val lines = ArrayDeque<String>()
     private val main = Handler(Looper.getMainLooper())
     var listener: (() -> Unit)? = null

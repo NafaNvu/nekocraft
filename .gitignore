@@ -1,0 +1,6 @@
+.gradle/
+build/
+local.properties
+app/src/main/assets/*.bin
+runtime/work/
+runtime/box64-install/

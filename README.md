@@ -1,0 +1,20 @@
+# Neko Craft
+
+Server Minecraft Bedrock (vanilla) yang berjalan di HP Android. Paket: `nafa.nekolabs.mine`.
+
+## Syarat
+- Android 8.0+ 64-bit (arm64). RAM minimal 2 GB (target, belum diuji; sebaiknya tutup aplikasi lain).
+
+## Cara pakai
+1. Unduh APK dari tab **Actions** > run terbaru > artifact `NekoCraft-apk`.
+2. Buka aplikasi, tekan **Pasang** (server diunduh dari Mojang setelah kamu setuju EULA).
+3. Tekan **Start**, lalu tambahkan server di Minecraft dengan IP yang tampil, port 19132.
+
+## Cara kerja
+Android > proot > Ubuntu 24.04 arm64 > Box64 > `bedrock_server` (x86_64).
+Runtime dibuat oleh `runtime/build.sh` saat CI.
+
+## Catatan
+- `app/debug.keystore` hanya kunci debug (password `android`). Jangan dipakai untuk rilis.
+- Android 12+ bisa mematikan proses anak; matikan optimasi baterai untuk aplikasi ini.
+- Belum ada: tunnel.

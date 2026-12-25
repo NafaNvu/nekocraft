@@ -31,6 +31,8 @@ docker rm "$id"
 # Penyimpanan aplikasi Android tidak mendukung hardlink.
 sudo tar -C work/rootfs --hard-dereference --exclude=./dev --exclude=./.dockerenv -czf "$ASSETS/rootfs.bin" .
 sudo chown "$(id -u):$(id -g)" "$ASSETS/rootfs.bin"
+# File milik root membuat langkah Gradle di CI gagal memindai workspace.
+sudo rm -rf work/rootfs
 
 # proot untuk Android (bionic) dari repo paket Termux, diverifikasi dengan SHA256 indeksnya.
 REPO=https://packages.termux.dev/apt/termux-main

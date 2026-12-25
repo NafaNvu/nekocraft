@@ -1,0 +1,28 @@
+name: Uji Alpine
+on:
+  push:
+    branches: [alpine-test]
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t rt runtime/alpine
+      - name: Jalankan bedrock_server asli
+        run: |
+          url=$(curl -fsSL -A Mozilla/5.0 https://net-secondary.web.minecraft-services.net/api/v1.0/download/links \
+            | jq -r '.result.links[]|select(.downloadType=="serverBedrockLinux").downloadUrl')
+          echo "$url"
+          curl -fsSL -A Mozilla/5.0 "$url" -o /tmp/bds.zip
+          unzip -q /tmp/bds.zip -d /tmp/bds && chmod +x /tmp/bds/bedrock_server
+          # Folder world kosong: cara aplikasi membuat world baru.
+          mkdir -p /tmp/bds/worlds/ujicoba
+          sed -i 's/^level-name=.*/level-name=ujicoba/' /tmp/bds/server.properties
+          (sleep 90; echo stop) | timeout 150 docker run --rm -i -v /tmp/bds:/server -w /server \
+            -e BOX64_LD_LIBRARY_PATH=/server:/usr/lib/box64-x86_64-linux-gnu rt \
+            /usr/local/bin/box64 ./bedrock_server 2>&1 | tee /tmp/log.txt || true
+          du -sh /tmp/bds/worlds/ujicoba
+          grep -q "Server started" /tmp/log.txt

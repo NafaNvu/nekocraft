@@ -479,7 +479,8 @@ class MainActivity : Activity() {
                     "view-distance" to (distance.clean().toIntOrNull() ?: 5).coerceIn(5, 32).toString(),
                     "max-threads" to (threads.clean().toIntOrNull() ?: 2).coerceIn(0, 16).toString(),
                     "server-port" to (port.clean().toIntOrNull() ?: 19132).coerceIn(1024, 65535).toString(),
-                    "allow-list" to allow.isChecked.toString(),
+                    // BDS menolak jalan kalau allow list aktif tanpa autentikasi online.
+                    "allow-list" to (allow.isChecked && online.isChecked).toString(),
                     "online-mode" to online.isChecked.toString(),
                 ),
             )

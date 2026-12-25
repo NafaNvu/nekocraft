@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Membuat rootfs.bin (Ubuntu arm64 + Box64) dan proot.bin di app/src/main/assets.
+# Membuat rootfs.bin (glibc mini arm64 + Box64) dan proot.bin di app/src/main/assets.
 set -euo pipefail
 cd "$(dirname "$0")"
 BOX64_TAG=v0.4.4
@@ -26,7 +26,7 @@ cp work/box64/system/box64.box64rc box64-install/etc/
 docker build --platform linux/arm64 -t nekocraft-rootfs .
 # Pastikan Box64 bisa jalan di dalam rootfs.
 docker run --rm --platform linux/arm64 nekocraft-rootfs /usr/local/bin/box64 --version
-id=$(docker create --platform linux/arm64 nekocraft-rootfs /bin/true)
+id=$(docker create --platform linux/arm64 nekocraft-rootfs /usr/local/bin/box64)
 rm -rf work/rootfs && mkdir work/rootfs
 docker export "$id" | sudo tar -x -C work/rootfs
 docker rm "$id"

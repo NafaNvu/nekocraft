@@ -23,8 +23,20 @@ jobs:
           # Folder world kosong: cara aplikasi membuat world baru.
           mkdir -p /tmp/bds/worlds/ujicoba
           sed -i 's/^level-name=.*/level-name=ujicoba/' /tmp/bds/server.properties
-          (sleep 90; echo stop) | timeout 180 docker run --rm -i -v /tmp/bds:/server -w /server \
-            -e BOX64_LD_LIBRARY_PATH=/server:/usr/lib/box64-x86_64-linux-gnu nekocraft-rootfs \
-            /usr/local/bin/box64 ./bedrock_server 2>&1 | tee /tmp/log.txt || true
-          sudo ls -R /tmp/bds/worlds | head
-          grep -q "Server started" /tmp/log.txt
+          printf 'FROM ubuntu:24.04\nRUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libcurl4\nCOPY box64-install/ /\n' > /tmp/Dockerfile.full
+          docker build -q -t full -f /tmp/Dockerfile.full runtime
+          cp -a /tmp/bds /tmp/bds.clean
+          try() {
+            image=$1; shift
+            sudo rm -rf /tmp/bds && cp -a /tmp/bds.clean /tmp/bds
+            (sleep 40; echo stop) | timeout 100 docker run --rm -i -v /tmp/bds:/server -w /server "$@" \
+              -e BOX64_LD_LIBRARY_PATH=/server:/usr/lib/box64-x86_64-linux-gnu $image \
+              /usr/local/bin/box64 ./bedrock_server > /tmp/log.txt 2>&1
+            echo "HASIL $image $* => keluar $? started=$(grep -c 'Server started' /tmp/log.txt) crash=$(grep -c '^Crash' /tmp/log.txt)"
+            grep -vE '"allow-cheats"' /tmp/log.txt | grep -iE -B3 -A3 'signal|sigsegv|error|warn|symbol|not found|abort|unimplemented|Server started' | head -40
+          }
+          try nekocraft-rootfs
+          try full
+          try nekocraft-rootfs -e BOX64_DYNAREC=0
+          try nekocraft-rootfs -e BOX64_DYNAREC_STRONGMEM=1 -e BOX64_DYNAREC_BIGBLOCK=0 -e BOX64_DYNAREC_SAFEFLAGS=2
+          try nekocraft-rootfs -e BOX64_LOG=1

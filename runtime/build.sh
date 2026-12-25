@@ -24,6 +24,8 @@ cp work/box64/x64lib/* box64-install/usr/lib/box64-x86_64-linux-gnu/
 cp work/box64/system/box64.box64rc box64-install/etc/
 
 docker build --platform linux/arm64 -t nekocraft-rootfs .
+# Pastikan Box64 bisa jalan di dalam rootfs.
+docker run --rm --platform linux/arm64 nekocraft-rootfs /usr/local/bin/box64 --version
 id=$(docker create --platform linux/arm64 nekocraft-rootfs /bin/true)
 rm -rf work/rootfs && mkdir work/rootfs
 docker export "$id" | sudo tar -x -C work/rootfs
@@ -37,7 +39,7 @@ sudo rm -rf work/rootfs
 # proot untuk Android (bionic) dari repo paket Termux, diverifikasi dengan SHA256 indeksnya.
 REPO=https://packages.termux.dev/apt/termux-main
 curl -fsSL "$REPO/dists/stable/main/binary-aarch64/Packages" -o work/Packages
-for pkg in proot libtalloc; do
+for pkg in proot libtalloc libandroid-shmem; do
   read -r file sum < <(awk -v p="$pkg" '
     /^Package: /{on=($2==p)} on&&/^Filename: /{f=$2} on&&/^SHA256: /{s=$2}
     /^$/{if(on){print f,s; exit}}' work/Packages)
@@ -49,6 +51,12 @@ U=work/termux/data/data/com.termux/files/usr
 rm -rf work/proot && mkdir work/proot
 cp "$U/bin/proot" "$U/libexec/proot/loader" work/proot/
 cp -L "$U/lib/libtalloc.so.2" work/proot/
+[ -e "$U/lib/libandroid-shmem.so" ] && cp -L "$U/lib/libandroid-shmem.so" work/proot/
+# Gagalkan build bila ada library proot yang bukan bawaan Android dan belum ikut dikemas.
+for lib in $(readelf -d work/proot/proot work/proot/libtalloc.so.2 | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' | sort -u); do
+  echo "proot butuh: $lib"
+  case $lib in libc.so|libm.so|libdl.so|liblog.so) ;; *) test -e "work/proot/$lib" ;; esac
+done
 chmod 755 work/proot/*
 tar -C work/proot -czf "$ASSETS/proot.bin" .
 ls -lh "$ASSETS"

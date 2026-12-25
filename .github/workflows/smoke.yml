@@ -38,7 +38,7 @@ jobs:
               rm -rf /tmp/bds/behavior_packs/experimental* /tmp/bds/resource_packs/experimental* /tmp/bds/behavior_packs/chemistry* /tmp/bds/resource_packs/chemistry* /tmp/bds/definitions/experimental*
             fi
             : > /tmp/rss.txt
-            ( while sleep 1; do ps -C box64 -o rss= >> /tmp/rss.txt; done ) & sampler=$!
+            ( while sleep 1; do ps -eo rss=,args= | awk "/[b]edrock_server/ && !/docker/ {s+=\$1} END {if (s) print s}" >> /tmp/rss.txt; done ) & sampler=$!
             (sleep 70; echo list; sleep 3; echo stop) | timeout 150 docker run --rm -i -v /tmp/bds:/server -w /server "$@" \
               -e BOX64_DYNAREC_STRONGMEM=1 -e BOX64_DYNAREC_BIGBLOCK=0 -e BOX64_DYNAREC_SAFEFLAGS=2 \
               -e BOX64_LD_LIBRARY_PATH=/server:/usr/lib/box64-x86_64-linux-gnu nekocraft-rootfs \
@@ -50,8 +50,7 @@ jobs:
             grep -E 'players online' /tmp/log.txt || grep -E 'ERROR|^Crash' /tmp/log.txt | head -3
           }
           try dasar
-          try arena -e MALLOC_ARENA_MAX=2
           try arena-hemat -e MALLOC_ARENA_MAX=2
           try arena-hemat-pack -e MALLOC_ARENA_MAX=2
-          try arena-hemat-batas600 -e MALLOC_ARENA_MAX=2 --memory=600m --memory-swap=1200m
-          try arena-hemat-batas450 -e MALLOC_ARENA_MAX=2 --memory=450m --memory-swap=1100m
+          try arena-hemat-callret -e MALLOC_ARENA_MAX=2 -e BOX64_DYNAREC_CALLRET=0 -e BOX64_DYNAREC_FORWARD=0
+          try arena-hemat-batas900 -e MALLOC_ARENA_MAX=2 --memory=900m --memory-swap=1600m

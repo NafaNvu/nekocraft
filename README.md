@@ -19,4 +19,7 @@ Runtime dibuat oleh `runtime/build.sh` saat CI.
 - Android 12+ bisa mematikan proses anak; matikan optimasi baterai untuk aplikasi ini.
 - Tab: Server (konsol), Dunia (buat/impor/ekspor/hapus), Sistem (hardware, manajer), Atur.
 - Alpine sudah dicoba: Box64 gagal dibuild di musl, jadi dipakai rootfs mini glibc.
+- Jenis server: Bedrock Vanilla, PocketMine-MP, PowerNukkitX, Paper, Java Vanilla; versi bisa dipilih.
+- Tab File: file manager folder server. Java dan PHP diunduh saat dibutuhkan.
+- Hanya Bedrock 1.26.71 yang sudah diuji di CI. Versi dan jenis server lain belum diuji.
 - Belum ada: tunnel.

@@ -73,7 +73,7 @@ class Stats(private val context: Context) {
         File("/proc").listFiles()?.forEach { dir ->
             if (dir.name.toIntOrNull() == null) return@forEach
             val command = read("${dir.path}/cmdline") ?: return@forEach
-            if ("bedrock_server" !in command && "/proot" !in command) return@forEach
+            if (dir.name.toInt() == android.os.Process.myPid() || command.startsWith(context.packageName)) return@forEach
             count++
             rss += read("${dir.path}/status")?.lineSequence()?.firstOrNull { it.startsWith("VmRSS:") }
                 ?.filter { it.isDigit() }?.toLongOrNull() ?: 0L

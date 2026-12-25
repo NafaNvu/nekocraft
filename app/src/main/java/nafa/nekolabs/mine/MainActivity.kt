@@ -19,6 +19,7 @@ import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.inputmethod.EditorInfo
+import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.CheckBox
 import android.widget.EditText
@@ -34,10 +35,18 @@ import java.net.NetworkInterface
 
 class MainActivity : Activity() {
     private lateinit var installer: Installer
-    private lateinit var worlds: Worlds
+    private lateinit var files: FilePage
+    private var software = Software.BEDROCK
+    private val worlds
+        get() = Worlds(
+            software.dir(this), cacheDir, software.worldsDir(this),
+            software.javaEdition, software != Software.POCKETMINE,
+        )
+    private val installed get() = software.installed(this)
     private lateinit var stats: Stats
 
     private lateinit var status: TextView
+    private lateinit var type: Spinner
     private lateinit var address: TextView
     private lateinit var install: TextView
     private lateinit var toggle: TextView
@@ -70,7 +79,8 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         installer = Installer(this)
-        worlds = Worlds(installer.server, cacheDir)
+        software = Software.selected(this)
+        files = FilePage(this)
         stats = Stats(this)
         window.statusBarColor = Palette.background
         window.navigationBarColor = Palette.card
@@ -82,7 +92,7 @@ class MainActivity : Activity() {
         root.addView(label("Neko Craft", 20f, Palette.green, true).apply { setPadding(dp(16), dp(12), dp(16), dp(8)) })
 
         val content = FrameLayout(this)
-        listOf(serverPage(), worldPage(), systemPage(), settingsPage()).forEach {
+        listOf(serverPage(), worldPage(), systemPage(), settingsPage(), files.view).forEach {
             it.setPadding(dp(12), 0, dp(12), 0)
             content.addView(it)
             pages += it
@@ -90,7 +100,7 @@ class MainActivity : Activity() {
         root.addView(content, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
 
         val bar = LinearLayout(this).apply { setBackgroundColor(Palette.card) }
-        listOf("Server", "Dunia", "Sistem", "Atur").forEachIndexed { i, name ->
+        listOf("Server", "Dunia", "Sistem", "Atur", "File").forEachIndexed { i, name ->
             val tab = label(name, 13f, Palette.muted, true).apply {
                 gravity = Gravity.CENTER
                 setOnClickListener { show(i) }
@@ -130,6 +140,7 @@ class MainActivity : Activity() {
             SERVER -> render()
             WORLDS -> refreshWorlds()
             SYSTEM -> refreshSystem()
+            FILES -> files.refresh()
         }
     }
 
@@ -142,12 +153,25 @@ class MainActivity : Activity() {
         address = label("", 13f, Palette.muted).apply { setTextIsSelectable(true) }
         top.addView(status)
         top.addView(address)
-        top.addView(Spinner(this).apply {
-            adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, listOf("Bedrock Vanilla"))
-        })
+        type = Spinner(this).apply {
+            adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, Software.entries.map { it.title })
+            setSelection(software.ordinal)
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    val picked = Software.entries[position]
+                    if (picked == software || !idle) return
+                    software = picked
+                    getSharedPreferences("neko", MODE_PRIVATE).edit().putString("type", picked.id).apply()
+                    lastState = null
+                    render()
+                }
+            }
+        }
+        top.addView(type)
         toggle = button("Start", Palette.green) { toggleServer() }
         restart = button("Restart") { Server.stop(restart = true) }
-        install = button("Pasang") { confirmInstall() }
+        install = button("Pasang") { pickVersion() }
         top.row(toggle, restart, install)
 
         val commands = LinearLayout(this)
@@ -196,15 +220,16 @@ class MainActivity : Activity() {
             state == Server.State.RUNNING -> "● Berjalan" to Palette.green
             state == Server.State.STOPPING -> "● Menghentikan..." to Palette.amber
             state == Server.State.INSTALLING -> "● Memasang..." to Palette.amber
-            installer.installed -> "○ Siap dijalankan" to Palette.text
+            installed -> "○ Siap dijalankan" to Palette.text
             else -> "○ Server belum dipasang" to Palette.muted
         }
         status.text = title
         status.setTextColor(color)
-        install.text = if (installer.installed) "Update" else "Pasang"
+        install.text = if (installed) "Versi" else "Pasang"
+        type.isEnabled = idle
         install.enable(idle && supported())
         restart.enable(state == Server.State.RUNNING)
-        toggle.enable(supported() && (state == Server.State.RUNNING || state == Server.State.STOPPING || idle && installer.installed))
+        toggle.enable(supported() && (state == Server.State.RUNNING || state == Server.State.STOPPING || idle && installed))
         toggle.text = when (state) {
             Server.State.RUNNING -> "Stop"
             Server.State.STOPPING -> "Paksa"
@@ -216,8 +241,8 @@ class MainActivity : Activity() {
         if (state != lastState) {
             lastState = state
             address.text = if (state == Server.State.RUNNING) {
-                "Gabung dari Wi-Fi yang sama: ${ip()}, port ${properties()["server-port"] ?: "19132"}"
-            } else if (installer.installed) "World aktif: ${worlds.active}" else "Tekan Pasang untuk mengunduh server."
+                "Gabung dari Wi-Fi yang sama: ${ip()}, port ${properties()["server-port"] ?: software.defaultPort}"
+            } else if (installed) "Versi ${software.version(this)} · world: ${worlds.active}" else "Tekan Pasang untuk memilih versi."
             if (page == WORLDS) refreshWorlds()
         }
         if (page == SERVER) {
@@ -234,13 +259,41 @@ class MainActivity : Activity() {
             .joinToString { it.hostAddress ?: "" }
     }.getOrDefault("").ifEmpty { "(Wi-Fi/hotspot tidak aktif)" }
 
-    private fun confirmInstall() {
-        confirm(
-            "EULA Minecraft",
-            "Server resmi diunduh langsung dari Mojang (ratusan MB setelah diekstrak). Dengan lanjut, " +
-                "kamu menyetujui EULA (minecraft.net/eula) dan Kebijakan Privasi Microsoft.",
-            "Setuju",
-        ) { start(ServerService.ACTION_INSTALL) }
+    private fun pickVersion() {
+        val target = software
+        toast("Mengambil daftar versi...")
+        background({ target.versions() }) { versions ->
+            if (software != target || !idle) return@background
+            val items = listOf("✎ Ketik versi manual") + versions
+            AlertDialog.Builder(this)
+                .setTitle("Pilih versi")
+                .setItems(items.toTypedArray()) { _, i ->
+                    if (i > 0) confirmInstall(versions[i - 1]) else {
+                        val form = column()
+                        val input = form.field("Versi", versions.firstOrNull().orEmpty())
+                        dialog("Versi manual", form, "Lanjut") { confirmInstall(input.clean()) }
+                    }
+                }
+                .setNegativeButton("Batal", null)
+                .show()
+        }
+    }
+
+    private fun confirmInstall(version: String) {
+        val rules = when {
+            software == Software.BEDROCK || software.javaEdition ->
+                "Dengan lanjut, kamu menyetujui EULA Minecraft (minecraft.net/eula)."
+            else -> "Ini server buatan komunitas, bukan dari Mojang."
+        }
+        val downgrade = if (installed) {
+            "\n\nGanti ke versi lebih lama bisa merusak world. Ekspor world dulu di tab Dunia."
+        } else ""
+        confirm("Pasang $version", rules + downgrade, "Pasang") {
+            startForegroundService(
+                Intent(this, ServerService::class.java).setAction(ServerService.ACTION_INSTALL)
+                    .putExtra(ServerService.EXTRA_VERSION, version),
+            )
+        }
     }
 
     private fun toggleServer() {
@@ -268,7 +321,7 @@ class MainActivity : Activity() {
         val root = column()
         root.row(
             button("+ World baru", Palette.green) { newWorld() },
-            button("Impor .mcworld") {
+            button("Impor world") {
                 if (ready()) startActivityForResult(
                     Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),
                     IMPORT,
@@ -283,7 +336,7 @@ class MainActivity : Activity() {
     /** World hanya boleh diubah saat server mati. */
     private fun ready(): Boolean {
         val message = when {
-            !installer.installed -> "Pasang server dulu"
+            !installed -> "Pasang server dulu"
             !idle -> "Stop server dulu"
             else -> return true
         }
@@ -293,7 +346,7 @@ class MainActivity : Activity() {
 
     private fun refreshWorlds() {
         worldList.removeAllViews()
-        if (!installer.installed) {
+        if (!installed) {
             worldList.card().addView(label("Pasang server dulu untuk mengelola world."))
             return
         }
@@ -318,7 +371,7 @@ class MainActivity : Activity() {
                     exporting = name
                     startActivityForResult(
                         Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                            .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE, "$name.mcworld"),
+                            .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE, "$name.${if (software.javaEdition) "zip" else "mcworld"}"),
                         EXPORT,
                     )
                 }
@@ -370,7 +423,9 @@ class MainActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         val uri = data?.data ?: return
-        if (resultCode != RESULT_OK || !ready()) return
+        if (resultCode != RESULT_OK) return
+        if (requestCode == FilePage.UPLOAD || requestCode == FilePage.SAVE) return files.result(requestCode, uri)
+        if (!ready()) return
         toast("Memproses...")
         if (requestCode == IMPORT) {
             background({
@@ -447,7 +502,7 @@ class MainActivity : Activity() {
 
     // ---------- Atur ----------
 
-    private fun properties() = Props.read(File(installer.server, "server.properties"))
+    private fun properties() = Props.read(File(software.dir(this), "server.properties"))
 
     private fun settingsPage(): View {
         val root = column()
@@ -462,26 +517,31 @@ class MainActivity : Activity() {
 
     private fun commonSettings() {
         val current = properties()
+        val bedrock = software == Software.BEDROCK
+        val nameKey = if (bedrock) "server-name" else "motd"
         val form = column()
-        val name = form.field("Nama server", current["server-name"].orEmpty())
+        val name = form.field("Nama server", current[nameKey].orEmpty())
         val players = form.field("Maks. pemain", current["max-players"].orEmpty(), number = true)
-        val distance = form.field("Jarak pandang (min. 5, kecil = ringan)", current["view-distance"].orEmpty(), number = true)
-        val threads = form.field("Thread maksimum", current["max-threads"].orEmpty(), number = true)
-        val port = form.field("Port", current["server-port"] ?: "19132", number = true)
-        val allow = form.check("Hanya pemain di allow list", current["allow-list"] == "true")
-        val online = form.check("Wajib akun Xbox (online-mode)", current["online-mode"] != "false")
+        val distance = form.field("Jarak pandang (kecil = ringan)", current["view-distance"].orEmpty(), number = true)
+        val port = form.field("Port", current["server-port"] ?: software.defaultPort.toString(), number = true)
+        val allowKey = if (bedrock) "allow-list" else "white-list"
+        val allow = form.check("Hanya pemain di daftar izin", current[allowKey] == "true" || current[allowKey] == "on")
+        val onlineKey = if (software == Software.POCKETMINE) "xbox-auth" else "online-mode"
+        val online = form.check(
+            if (software.javaEdition) "Wajib akun Minecraft asli" else "Wajib akun Xbox",
+            current[onlineKey] != "false" && current[onlineKey] != "off",
+        )
         dialog("Pengaturan umum", form, "Simpan") {
             Props.write(
-                File(installer.server, "server.properties"),
+                File(software.dir(this), "server.properties"),
                 mapOf(
-                    "server-name" to name.clean().replace(";", "").ifEmpty { "Neko Craft" },
+                    nameKey to name.clean().replace(";", "").ifEmpty { "Neko Craft" },
                     "max-players" to (players.clean().toIntOrNull() ?: 4).coerceIn(1, 30).toString(),
-                    "view-distance" to (distance.clean().toIntOrNull() ?: 5).coerceIn(5, 32).toString(),
-                    "max-threads" to (threads.clean().toIntOrNull() ?: 2).coerceIn(0, 16).toString(),
-                    "server-port" to (port.clean().toIntOrNull() ?: 19132).coerceIn(1024, 65535).toString(),
+                    "view-distance" to (distance.clean().toIntOrNull() ?: 5).coerceIn(3, 32).toString(),
+                    "server-port" to (port.clean().toIntOrNull() ?: software.defaultPort).coerceIn(1024, 65535).toString(),
                     // BDS menolak jalan kalau allow list aktif tanpa autentikasi online.
-                    "allow-list" to (allow.isChecked && online.isChecked).toString(),
-                    "online-mode" to online.isChecked.toString(),
+                    allowKey to (allow.isChecked && (online.isChecked || !bedrock)).toString(),
+                    onlineKey to online.isChecked.toString(),
                 ),
             )
         }
@@ -497,7 +557,7 @@ class MainActivity : Activity() {
                 val form = column()
                 val edit = form.field(key, value)
                 dialog("Ubah", form, "Simpan") {
-                    Props.write(File(installer.server, "server.properties"), mapOf(key to edit.clean()))
+                    Props.write(File(software.dir(this), "server.properties"), mapOf(key to edit.clean()))
                     allSettings()
                 }
             }
@@ -571,6 +631,7 @@ class MainActivity : Activity() {
         const val SERVER = 0
         const val WORLDS = 1
         const val SYSTEM = 2
+        const val FILES = 4
         const val IMPORT = 10
         const val EXPORT = 11
     }

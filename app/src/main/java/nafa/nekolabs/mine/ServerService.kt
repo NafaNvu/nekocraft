@@ -29,19 +29,21 @@ class ServerService : Service() {
         Server.stopRequested = false
         Server.restartRequested = false
         Server.update(if (install) Server.State.INSTALLING else Server.State.RUNNING)
-        Thread { work(install) }.start()
+        val software = Software.selected(this)
+        val version = intent?.getStringExtra(EXTRA_VERSION).orEmpty()
+        Thread { work(install, software, version) }.start()
         return START_NOT_STICKY
     }
 
-    private fun work(install: Boolean) {
+    private fun work(install: Boolean, software: Software, version: String) {
         try {
             val installer = Installer(this)
             installer.prepareRuntime()
             if (install) {
-                installer.downloadServer()
+                software.install(this, version)
                 Server.log("Selesai. Tekan Start.")
             } else {
-                run(installer)
+                run(installer, software)
             }
         } catch (e: Exception) {
             Server.log("ERROR: ${e.message ?: e.javaClass.simpleName}")
@@ -53,11 +55,11 @@ class ServerService : Service() {
         }
     }
 
-    private fun run(installer: Installer) {
+    private fun run(installer: Installer, software: Software) {
         var crashes = 0
         while (true) {
             Server.startedAt = System.currentTimeMillis()
-            val process = installer.command().start()
+            val process = installer.command(software).start()
             Server.process = process
             process.inputStream.bufferedReader().forEachLine { Server.log(it) }
             val code = process.waitFor()
@@ -116,5 +118,6 @@ class ServerService : Service() {
         const val ACTION_INSTALL = "install"
         const val ACTION_START = "start"
         const val ACTION_STOP = "stop"
+        const val EXTRA_VERSION = "version"
     }
 }

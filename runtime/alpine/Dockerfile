@@ -2,7 +2,7 @@ FROM alpine:3.23 AS build
 RUN apk add --no-cache build-base cmake python3 git linux-headers
 RUN apk add --no-cache argp-standalone musl-obstack-dev musl-fts-dev libucontext-dev musl-legacy-error
 RUN git clone --depth 1 https://github.com/ptitSeb/box64 /src && git -C /src log -1 --format=%H
-RUN cmake -S /src -B /src/build -DARM64=1 -DBAD_SIGNAL=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+RUN cmake -S /src -B /src/build -DARM64=1 -DBOX32=OFF -DBAD_SIGNAL=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo \
  && cmake --build /src/build -j"$(nproc)" && strip /src/build/box64
 
 FROM alpine:3.23

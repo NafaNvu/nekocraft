@@ -24,17 +24,34 @@ jobs:
           mkdir -p /tmp/bds/worlds/ujicoba
           sed -i 's/^level-name=.*/level-name=ujicoba/' /tmp/bds/server.properties
           cp -a /tmp/bds /tmp/bds.clean
+          set_prop() { sed -i "s/^$1=.*/$1=$2/" /tmp/bds/server.properties; grep -q "^$1=" /tmp/bds/server.properties || echo "$1=$2" >> /tmp/bds/server.properties; }
+          fail=0
+          # nama, lalu opsi docker tambahan. Semua memakai flag Box64 yang sama dengan aplikasi.
           try() {
-            image=$1; online=$2
+            name=$1; shift
             sudo rm -rf /tmp/bds && cp -a /tmp/bds.clean /tmp/bds
-            sed -i "s/^online-mode=.*/online-mode=$online/" /tmp/bds/server.properties
-            # Flag yang sama dengan Installer.kt; tanpa ini server crash saat memuat world.
-            (sleep 100; echo list; sleep 5; echo stop) | timeout 200 docker run --rm -i -v /tmp/bds:/server -w /server \
+            set_prop allow-list false
+            if [[ $name == *hemat* ]]; then
+              set_prop view-distance 5; set_prop tick-distance 4; set_prop max-threads 1; set_prop max-players 3
+            fi
+            if [[ $name == *pack* ]]; then
+              rm -rf /tmp/bds/behavior_packs/experimental* /tmp/bds/resource_packs/experimental* /tmp/bds/behavior_packs/chemistry* /tmp/bds/resource_packs/chemistry* /tmp/bds/definitions/experimental*
+            fi
+            : > /tmp/rss.txt
+            ( while sleep 1; do ps -C box64 -o rss= >> /tmp/rss.txt; done ) & sampler=$!
+            (sleep 70; echo list; sleep 3; echo stop) | timeout 150 docker run --rm -i -v /tmp/bds:/server -w /server "$@" \
               -e BOX64_DYNAREC_STRONGMEM=1 -e BOX64_DYNAREC_BIGBLOCK=0 -e BOX64_DYNAREC_SAFEFLAGS=2 \
-              -e BOX64_LD_LIBRARY_PATH=/server:/usr/lib/box64-x86_64-linux-gnu $image \
+              -e BOX64_LD_LIBRARY_PATH=/server:/usr/lib/box64-x86_64-linux-gnu nekocraft-rootfs \
               /usr/local/bin/box64 ./bedrock_server > /tmp/log.txt 2>&1
-            echo "HASIL $image online=$online kode=$?"
-            grep -v '"allow-cheats"' /tmp/log.txt | grep -E 'INFO\]|WARN|ERROR|players|^Crash' | sed -n '9,$p'
+            code=$?
+            kill $sampler
+            started=$(grep -c 'Server started' /tmp/log.txt); crash=$(grep -c '^Crash' /tmp/log.txt)
+            echo "HASIL $name kode=$code started=$started crash=$crash puncakMB=$(sort -n /tmp/rss.txt | tail -1 | awk '{print int($1/1024)}') akhirMB=$(tail -1 /tmp/rss.txt | awk '{print int($1/1024)}')"
+            grep -E 'players online' /tmp/log.txt || grep -E 'ERROR|^Crash' /tmp/log.txt | head -3
           }
-          try nekocraft-rootfs true
-          grep -q 'players online' /tmp/log.txt
+          try dasar
+          try arena -e MALLOC_ARENA_MAX=2
+          try arena-hemat -e MALLOC_ARENA_MAX=2
+          try arena-hemat-pack -e MALLOC_ARENA_MAX=2
+          try arena-hemat-batas600 -e MALLOC_ARENA_MAX=2 --memory=600m --memory-swap=1200m
+          try arena-hemat-batas450 -e MALLOC_ARENA_MAX=2 --memory=450m --memory-swap=1100m

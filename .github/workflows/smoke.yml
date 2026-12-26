@@ -11,6 +11,22 @@ jobs:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y cmake
       - run: runtime/build.sh
+      - name: Uji OpenSSL untuk program x86_64 (kasus PocketMine)
+        run: |
+          sudo apt-get install -y gcc-x86-64-linux-gnu libc6-dev-amd64-cross
+          mkdir -p /tmp/ssl
+          id=$(docker create nekocraft-rootfs /usr/local/bin/box64)
+          docker cp "$id:/usr/lib/box64-x86_64-linux-gnu/libcrypto.so.3" /tmp/ssl/
+          docker rm "$id"
+          # Fungsi yang dilaporkan "not found" di HP.
+          names="SMIME_write_CMS CMAC_Update X509_REQ_verify BN_with_flags NCONF_free CMS_verify PKCS7_verify NETSCAPE_SPKI_sign EVP_ENCODE_CTX_new"
+          { echo '#include <stdio.h>'; for n in $names; do echo "void $n(void);"; done
+            echo "void *used[] = {$(echo $names | tr ' ' ,)};"
+            echo 'int main(void){ puts(used[0] ? "OPENSSL_OK" : "kosong"); return 0; }'; } > /tmp/ssl/t.c
+          x86_64-linux-gnu-gcc -o /tmp/ssl/t /tmp/ssl/t.c /tmp/ssl/libcrypto.so.3 -Wl,--allow-shlib-undefined
+          docker run --rm -v /tmp/ssl:/t -e BOX64_LD_LIBRARY_PATH=/usr/lib/box64-x86_64-linux-gnu \
+            -e BOX64_EMULATED_LIBS=libssl.so.3:libcrypto.so.3 nekocraft-rootfs /usr/local/bin/box64 /t/t 2>&1 | tee /tmp/ssl/log.txt
+          grep -q OPENSSL_OK /tmp/ssl/log.txt && ! grep -q 'not found' /tmp/ssl/log.txt
       - name: Jalankan bedrock_server asli di rootfs mini
         shell: bash
         run: |

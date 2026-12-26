@@ -12,8 +12,8 @@ android {
         minSdk = 26
         // targetSdk 28: Android 10+ melarang menjalankan binary dari data aplikasi untuk target 29+.
         targetSdk = 28
-        versionCode = 4
-        versionName = "0.4.0"
+        versionCode = 5
+        versionName = "0.4.1"
     }
 
     // Kunci debug tetap, supaya update APK tidak perlu uninstall (world tidak hilang).

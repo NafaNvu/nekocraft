@@ -1,5 +1,9 @@
 # Rootfs mini: hanya loader glibc, library yang dipakai Box64/BDS, sertifikat, dan Box64.
+# OpenSSL x86_64 asli untuk PHP PocketMine: wrapper bawaan Box64 tidak lengkap. Hanya disalin, tidak dijalankan.
+FROM --platform=linux/amd64 ubuntu:24.04 AS x86
+
 FROM ubuntu:24.04 AS build
+COPY --from=x86 /usr/lib/x86_64-linux-gnu/libssl.so.3 /usr/lib/x86_64-linux-gnu/libcrypto.so.3 /usr/lib/box64-x86_64-linux-gnu/
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libcurl4
 COPY box64-install/ /
 RUN set -eu; L=/usr/lib/aarch64-linux-gnu; mkdir -p /out; \

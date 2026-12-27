@@ -1,7 +1,7 @@
 name: Build APK
 on: [push, workflow_dispatch]
 permissions:
-  contents: read
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -22,3 +22,14 @@ jobs:
         with:
           name: NekoCraft-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Rilis GitHub
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts)
+          cp app/build/outputs/apk/debug/app-debug.apk "NekoCraft-$VERSION.apk"
+          gh release view "v$VERSION" >/dev/null 2>&1 || \
+            gh release create "v$VERSION" "NekoCraft-$VERSION.apk" --target "$GITHUB_SHA" \
+              --title "Neko Craft $VERSION" --notes "Rilis Neko Craft $VERSION."
